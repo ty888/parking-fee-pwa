@@ -34,7 +34,6 @@ import {
   exportDataJson,
   importDataJson,
   createEmptyState,
-  createDemoState,
 } from './store.js';
 
 let state = loadState();
@@ -44,9 +43,17 @@ let vehicleSearch = '';
 let vehicleFilter = 'active'; // 'active' | 'archived'
 let statsRange = '7d'; // 'today' | '7d' | 'month' | '30d' | 'all'
 let selectedChartKey = null;
-let deferredInstallPrompt = null;
 let currentSheetType = null;
-let entrySheetSearch = '';
+
+const plateUi = {
+  entry: { value: '', mode: 'province', open: true },
+  vehicle: { value: '', mode: 'province', open: true },
+};
+
+const KB_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+const KB_ROW_1 = ['Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'];
+const KB_ROW_2 = ['A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L'];
+const KB_ROW_3 = ['Z', 'X', 'C', 'V', 'B', 'N', 'M'];
 
 const dom = {
   views: {
@@ -59,7 +66,6 @@ const dom = {
   navPendingBadge: document.getElementById('navPendingBadge'),
   fabEntryBtn: document.getElementById('fabEntryBtn'),
   copyTodayQuickBtn: document.getElementById('copyTodayQuickBtn'),
-  installHeaderBtn: document.getElementById('installHeaderBtn'),
   sheetBackdrop: document.getElementById('sheetBackdrop'),
   sheetTitle: document.getElementById('sheetTitle'),
   sheetBody: document.getElementById('sheetBody'),
@@ -94,6 +100,7 @@ function commitState(nextState) {
 
 function showToast(message, options = {}) {
   const { undoLabel, onUndo, duration = 3800 } = options;
+  dom.toastWrap.innerHTML = '';
   const el = document.createElement('div');
   el.className = 'toast';
   el.innerHTML = `<span>${escapeHtml(message)}</span>`;
@@ -141,21 +148,6 @@ async function copyTextToClipboard(text) {
   }
 }
 
-function isStandaloneMode() {
-  return (
-    window.matchMedia?.('(display-mode: standalone)').matches ||
-    window.navigator.standalone === true
-  );
-}
-
-function updateInstallUI() {
-  if (deferredInstallPrompt && !isStandaloneMode()) {
-    dom.installHeaderBtn.classList.remove('hidden');
-  } else {
-    dom.installHeaderBtn.classList.add('hidden');
-  }
-}
-
 /* ---------------- Tab & Badge Rendering ---------------- */
 
 function switchTab(tab) {
@@ -183,7 +175,6 @@ function updatePendingBadge() {
 
 function renderAll() {
   updatePendingBadge();
-  updateInstallUI();
   renderActiveView();
 }
 
@@ -271,8 +262,7 @@ function renderTodayView() {
           <button class="btn btn-primary" type="button" data-action="open-entry-sheet">+ 登记进场</button>
           ${
             !hasVehicles
-              ? `<button class="btn btn-secondary" type="button" data-action="open-batch-import">从记事簿批量导入</button>
-                 <button class="btn btn-secondary" type="button" data-action="load-demo">加载示例体验</button>`
+              ? `<button class="btn btn-secondary" type="button" data-action="open-batch-import">从记事簿批量导入</button>`
               : ''
           }
         </div>
@@ -627,34 +617,14 @@ function renderStatsView() {
 /* ---------------- View 4: Settings ---------------- */
 
 function renderSettingsView() {
-  const standalone = isStandaloneMode();
-  const installHtml = standalone
-    ? `<p class="setting-desc" style="color:var(--success);font-weight:600;">✅ 当前已以「桌面应用」模式独立运行！</p>`
-    : `
-      ${
-        deferredInstallPrompt
-          ? `<button class="btn btn-primary btn-block" style="margin-bottom:10px;" type="button" data-action="trigger-install">📲 一键添加到手机桌面</button>`
-          : ''
-      }
-      <p class="setting-desc" style="margin-bottom:6px;">把本网页固定到手机主屏幕，像普通 App 一样一点即开、支持离线：</p>
-      <ol class="guide-steps">
-        <li><strong>苹果 iPhone（Safari 浏览器）</strong>：点击底部中间的「分享」图标（方框带向上箭头）→ 往下滑选择「添加到主屏幕」→ 点右上角「添加」。</li>
-        <li><strong>安卓手机（Chrome / Edge / 夸克等）</strong>：点击浏览器右上角「⋮」菜单 → 选择「添加到主屏幕」或「安装应用」。</li>
-      </ol>`;
-
   dom.views.settings.innerHTML = `
     <div class="card">
-      <h3 class="setting-card-title">📱 变成手机桌面入口（PWA）</h3>
-      ${installHtml}
-    </div>
-
-    <div class="card">
       <h3 class="setting-card-title">💰 默认单次代缴收益</h3>
-      <p class="setting-desc">新增车牌时默认使用此金额（每辆车也可以单独设置不同单价）。</p>
+      <p class="setting-desc">修改保存后，将同步更新车牌库中全部已有车辆的单次收益（不影响历史已缴记录）。</p>
       <div class="inline-form-row">
         <input id="defaultFeeInput" class="form-input tabular-nums" type="number" min="0" step="1" value="${escapeHtml(state.settings.defaultFee)}" style="max-width:140px;" />
         <span style="color:var(--text-secondary);font-size:14px;">元 / 次</span>
-        <button class="btn btn-primary btn-sm" type="button" data-action="save-default-fee">保存</button>
+        <button class="btn btn-primary btn-sm" type="button" data-action="save-default-fee">保存并同步全部车辆</button>
       </div>
     </div>
 
@@ -671,20 +641,20 @@ function renderSettingsView() {
     </div>
 
     <div class="card">
-      <h3 class="setting-card-title">🧪 演示与重置</h3>
+      <h3 class="setting-card-title">⚠️ 数据重置</h3>
       <div class="settings-action-list">
-        <button class="btn btn-secondary btn-block" type="button" data-action="load-demo">加载一组体验示例数据</button>
         <button class="btn btn-danger btn-block" type="button" data-action="open-clear-confirm">清空全部本地数据</button>
       </div>
     </div>
   `;
 }
 
-/* ---------------- Bottom Sheets ---------------- */
+/* ---------------- Bottom Sheets & Dedicated Plate Keyboard ---------------- */
 
 function openSheet(title, html, type) {
   currentSheetType = type;
   dom.sheetTitle.textContent = title;
+  dom.sheetBody.classList.toggle('is-entry-layout', type === 'entry');
   dom.sheetBody.innerHTML = html;
   dom.sheetBackdrop.classList.remove('hidden');
 }
@@ -692,39 +662,116 @@ function openSheet(title, html, type) {
 function closeSheet() {
   currentSheetType = null;
   dom.sheetBackdrop.classList.add('hidden');
+  dom.sheetBody.classList.remove('is-entry-layout');
   dom.sheetBody.innerHTML = '';
 }
 
-function renderProvinceStripHtml(currentVal = '') {
-  const firstChar = normalizePlate(currentVal).slice(0, 1);
+function renderPlateSlotsBarHtml(ctx, hintText = '点下方车牌键盘快速输入或筛选') {
+  const ui = plateUi[ctx];
+  const chars = normalizePlate(ui.value).slice(0, 8).split('');
+  const isNev = chars.length === 8;
+  const activeIdx = Math.min(chars.length, 7);
+
+  const slotsHtml = Array.from({ length: 8 }, (_, idx) => {
+    const ch = chars[idx] || '';
+    const isActive = ui.open && idx === activeIdx;
+    const isNevSlot = idx === 7;
+    const cls = [
+      'plate-slot',
+      ch ? 'is-filled' : '',
+      isActive ? 'is-active' : '',
+      isNevSlot ? 'is-nev-slot' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const content = ch
+      ? escapeHtml(ch)
+      : isNevSlot
+        ? '<span class="plate-slot-placeholder">新</span>'
+        : '';
+    const dot = idx === 1 ? '<span class="plate-slots-dot" aria-hidden="true"></span>' : '';
+    return `<span class="${cls}" role="button" tabindex="0" data-action="focus-plate-slot" data-ctx="${ctx}" data-idx="${idx}">${content}</span>${dot}`;
+  }).join('');
+
   return `
-    <div class="province-strip">
-      ${PROVINCE_PREFIXES.map(
-        (p) => `<button type="button" class="prov-chip ${firstChar === p ? 'active' : ''}" data-action="pick-province" data-prov="${p}">${p}</button>`
-      ).join('')}
-    </div>`;
+    <div class="plate-slots-bar">
+      <div class="plate-slots-wrap ${isNev ? 'is-nev' : ''}" aria-label="专用车牌输入框">
+        ${slotsHtml}
+      </div>
+      <button class="plate-clear-btn" type="button" data-action="clear-plate-input" data-ctx="${ctx}" ${chars.length === 0 ? 'disabled' : ''}>
+        清空
+      </button>
+    </div>
+    <div class="plate-input-hint-row">
+      <span>${escapeHtml(hintText)}</span>
+      <button class="kb-open-pill" type="button" data-action="kb-toggle" data-ctx="${ctx}" data-open="${ui.open ? '0' : '1'}">
+        ${ui.open ? '收起键盘 ▾' : '展开车牌键盘 ▴'}
+      </button>
+    </div>
+  `;
 }
 
-function openEntrySheet() {
-  entrySheetSearch = '';
-  const dateMeta = formatDateMeta(selectedDate);
-  openSheet(`登记进场（${dateMeta.monthDay}）`, buildEntrySheetBody(), 'entry');
+function renderPlateKeyboardHtml(ctx) {
+  const ui = plateUi[ctx];
+  if (!ui.open) return '';
+
+  if (ui.mode === 'province') {
+    const provBtns = PROVINCE_PREFIXES.map(
+      (p) => `<button type="button" class="kb-key is-prov" data-action="kb-key" data-ctx="${ctx}" data-kind="prov" data-val="${p}">${p}</button>`
+    ).join('');
+    return `
+      <div class="plate-keyboard">
+        <div class="kb-prov-grid">
+          ${provBtns}
+          <button type="button" class="kb-key is-func is-prov" data-action="kb-backspace" data-ctx="${ctx}" aria-label="退格">⌫</button>
+        </div>
+        <div class="kb-row" style="margin-top:6px;">
+          <button type="button" class="kb-key is-primary-func is-wide" data-action="kb-switch-mode" data-ctx="${ctx}" data-mode="alnum">数字/字母 (搜尾号)</button>
+          <button type="button" class="kb-key is-func" data-action="clear-plate-input" data-ctx="${ctx}">清空</button>
+          <button type="button" class="kb-key is-func" data-action="kb-toggle" data-ctx="${ctx}" data-open="0">收起</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const makeKeys = (arr) =>
+    arr
+      .map(
+        (k) => `<button type="button" class="kb-key" data-action="kb-key" data-ctx="${ctx}" data-kind="alnum" data-val="${k}">${k}</button>`
+      )
+      .join('');
+
+  return `
+    <div class="plate-keyboard">
+      <div class="kb-row">${makeKeys(KB_DIGITS)}</div>
+      <div class="kb-row">${makeKeys(KB_ROW_1)}</div>
+      <div class="kb-row">
+        <span class="kb-spacer"></span>
+        ${makeKeys(KB_ROW_2)}
+        <span class="kb-spacer"></span>
+      </div>
+      <div class="kb-row">
+        <button type="button" class="kb-key is-func is-wide" data-action="kb-switch-mode" data-ctx="${ctx}" data-mode="province">省</button>
+        ${makeKeys(KB_ROW_3)}
+        <button type="button" class="kb-key is-func is-wide" data-action="kb-backspace" data-ctx="${ctx}" aria-label="退格">⌫</button>
+      </div>
+      <div class="kb-row">
+        <button type="button" class="kb-key is-func" data-action="clear-plate-input" data-ctx="${ctx}">快速清空</button>
+        <button type="button" class="kb-key is-func" data-action="kb-toggle" data-ctx="${ctx}" data-open="0">收起键盘 ▾</button>
+      </div>
+    </div>
+  `;
 }
 
-function buildEntrySheetBody() {
+function buildEntryListHtml() {
   const activeVehicles = state.vehicles.filter((v) => !v.archived);
   const statsMap = getVehicleStatsMap(state);
-  const kwRaw = entrySheetSearch.trim();
-  const kwPlate = normalizePlate(kwRaw);
+  const kwPlate = normalizePlate(plateUi.entry.value);
 
   const sorted = activeVehicles
     .filter((v) => {
-      if (!kwRaw) return true;
-      return (
-        v.plate.includes(kwPlate) ||
-        v.owner.toLowerCase().includes(kwRaw.toLowerCase()) ||
-        v.note.toLowerCase().includes(kwRaw.toLowerCase())
-      );
+      if (!kwPlate) return true;
+      return v.plate.includes(kwPlate);
     })
     .sort((a, b) => {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -780,14 +827,20 @@ function buildEntrySheetBody() {
         )
         .join('')
     : `<p style="font-size:13px;color:var(--text-muted);text-align:center;padding:12px 0;">
-        ${activeVehicles.length === 0 ? '车牌库暂无车辆，请在上方输入完整车牌直接入库进场，或用下方省份快捷键。' : '匹配的常客车牌今天已全部登记过啦'}
+        ${
+          activeVehicles.length === 0
+            ? '车牌库暂无车辆，用下方车牌键盘输完车牌可直接入库进场。'
+            : kwPlate
+              ? '没有匹配的未进场车牌，输满车牌可在上方直接入库进场'
+              : '常客车牌今天已全部登记过啦'
+        }
       </p>`;
 
   const enteredHtml = enteredToday.length
     ? `
-      <div style="margin-top:14px;padding-top:10px;border-top:1px dashed var(--border);">
+      <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border);">
         <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">
-          当天已登记（同一辆车二次进场可点“再记1次”）
+          当天已登记（二次进场可点“再记1次”）
         </div>
         ${enteredToday
           .map(
@@ -806,42 +859,60 @@ function buildEntrySheetBody() {
       </div>`
     : '';
 
-  return `
-    ${renderProvinceStripHtml(entrySheetSearch)}
-    <div class="form-group" style="margin-bottom:10px;">
-      <input id="entrySheetSearchInput" class="form-input plate-input" type="text" placeholder="搜车牌/车主，或输新车牌如 粤B88888" value="${escapeHtml(entrySheetSearch)}" />
-    </div>
-    ${quickCreateHtml}
-    <div>${notEnteredHtml}</div>
-    ${enteredHtml}
-  `;
+  return `${quickCreateHtml}<div>${notEnteredHtml}</div>${enteredHtml}`;
 }
 
-function refreshEntrySheetPreservingFocus() {
-  if (currentSheetType !== 'entry') return;
-  const oldInput = document.getElementById('entrySheetSearchInput');
-  const pos = oldInput?.selectionStart ?? entrySheetSearch.length;
-  dom.sheetBody.innerHTML = buildEntrySheetBody();
-  const nextInput = document.getElementById('entrySheetSearchInput');
-  if (nextInput) {
-    nextInput.focus();
-    try {
-      nextInput.setSelectionRange(pos, pos);
-    } catch {
-      // Ignore
-    }
+function openEntrySheet() {
+  plateUi.entry = { value: '', mode: 'province', open: true };
+  const dateMeta = formatDateMeta(selectedDate);
+  const html = `
+    <div id="entryFixedTop" class="entry-fixed-top">
+      ${renderPlateSlotsBarHtml('entry', '点击下方键盘筛选或直接输入新车牌')}
+    </div>
+    <div id="entryScrollMid" class="entry-scroll-mid">
+      ${buildEntryListHtml()}
+    </div>
+    <div id="entryFixedKb" class="entry-fixed-kb">
+      ${renderPlateKeyboardHtml('entry')}
+    </div>
+  `;
+  openSheet(`登记进场（${dateMeta.monthDay}）`, html, 'entry');
+}
+
+function refreshPlateContextUI(ctx) {
+  if (ctx === 'entry' && currentSheetType === 'entry') {
+    const top = document.getElementById('entryFixedTop');
+    const mid = document.getElementById('entryScrollMid');
+    const kb = document.getElementById('entryFixedKb');
+    if (top) top.innerHTML = renderPlateSlotsBarHtml('entry', '点击下方键盘筛选或直接输入新车牌');
+    if (mid) mid.innerHTML = buildEntryListHtml();
+    if (kb) kb.innerHTML = renderPlateKeyboardHtml('entry');
+  } else if (ctx === 'vehicle' && currentSheetType === 'vehicle-form') {
+    const slotsWrap = document.getElementById('vehPlateSlotsWrap');
+    const kbWrap = document.getElementById('vehPlateKbWrap');
+    if (slotsWrap) slotsWrap.innerHTML = renderPlateSlotsBarHtml('vehicle', '点击车牌格切换省份/字母数字输入');
+    if (kbWrap) kbWrap.innerHTML = renderPlateKeyboardHtml('vehicle');
   }
 }
 
 function openVehicleFormSheet(vehicleId = null) {
   const editing = vehicleId ? state.vehicles.find((v) => v.id === vehicleId) : null;
+  plateUi.vehicle = {
+    value: editing ? editing.plate : '',
+    mode: editing ? 'alnum' : 'province',
+    open: !editing,
+  };
   const title = editing ? '管理车辆信息' : '新增车牌';
   const html = `
     <form id="vehicleForm" data-vehicle-id="${editing ? escapeHtml(editing.id) : ''}">
       <div class="form-group">
         <label class="form-label">车牌号码 *</label>
-        ${renderProvinceStripHtml(editing?.plate || '')}
-        <input id="vehPlateInput" class="form-input plate-input" type="text" required placeholder="例如 粤B88888 或 粤BD12345" value="${escapeHtml(editing?.plate || '')}" />
+        <div id="vehPlateSlotsWrap">
+          ${renderPlateSlotsBarHtml('vehicle', '点击车牌格切换省份/字母数字输入')}
+        </div>
+        <div id="vehPlateKbWrap" class="plate-kb-box ${plateUi.vehicle.open ? '' : 'hidden'}">
+          ${renderPlateKeyboardHtml('vehicle')}
+        </div>
       </div>
       <div class="form-group">
         <label class="form-label">车主称呼（选填）</label>
@@ -946,14 +1017,6 @@ function setupEvents() {
     showToast(ok ? '已复制当天对账文本，可粘贴到微信' : '复制失败，请手动在设置中导出');
   });
 
-  dom.installHeaderBtn.addEventListener('click', async () => {
-    if (!deferredInstallPrompt) return;
-    deferredInstallPrompt.prompt();
-    await deferredInstallPrompt.userChoice;
-    deferredInstallPrompt = null;
-    updateInstallUI();
-  });
-
   // Sheet close
   dom.sheetCloseBtn.addEventListener('click', closeSheet);
   dom.sheetBackdrop.addEventListener('click', (e) => {
@@ -1045,33 +1108,78 @@ function setupEvents() {
       commitState(deleteVehicle(state, vid));
       closeSheet();
       showToast(`已从车牌库移除 ${v?.plate || ''}（历史收益记录保留）`);
-    } else if (action === 'pick-province') {
-      const prov = target.dataset.prov;
-      if (currentSheetType === 'entry') {
-        const rest = entrySheetSearch.trim();
-        const hasProvPrefix = PROVINCE_PREFIXES.includes(rest.slice(0, 1));
-        entrySheetSearch = hasProvPrefix ? prov + rest.slice(1) : prov + rest;
-        refreshEntrySheetPreservingFocus();
-      } else if (currentSheetType === 'vehicle-form') {
-        const input = document.getElementById('vehPlateInput');
-        if (input) {
-          const val = input.value.trim();
-          const hasProvPrefix = PROVINCE_PREFIXES.includes(val.slice(0, 1));
-          input.value = hasProvPrefix ? prov + val.slice(1) : prov + val;
-          input.focus();
-          // Update active state visually
-          for (const chip of dom.sheetBody.querySelectorAll('.prov-chip')) {
-            chip.classList.toggle('active', chip.dataset.prov === prov);
-          }
+    } else if (action === 'focus-plate-slot') {
+      const ctx = target.dataset.ctx;
+      const idx = Number(target.dataset.idx);
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      ui.open = true;
+      ui.mode = idx === 0 ? 'province' : 'alnum';
+      if (ctx === 'vehicle') document.getElementById('vehPlateKbWrap')?.classList.remove('hidden');
+      refreshPlateContextUI(ctx);
+    } else if (action === 'clear-plate-input') {
+      const ctx = target.dataset.ctx;
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      ui.value = '';
+      ui.mode = 'province';
+      ui.open = true;
+      if (ctx === 'vehicle') document.getElementById('vehPlateKbWrap')?.classList.remove('hidden');
+      refreshPlateContextUI(ctx);
+    } else if (action === 'kb-switch-mode') {
+      const ctx = target.dataset.ctx;
+      const mode = target.dataset.mode === 'alnum' ? 'alnum' : 'province';
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      ui.mode = mode;
+      ui.open = true;
+      if (ctx === 'vehicle') document.getElementById('vehPlateKbWrap')?.classList.remove('hidden');
+      refreshPlateContextUI(ctx);
+    } else if (action === 'kb-toggle') {
+      const ctx = target.dataset.ctx;
+      const open = target.dataset.open === '1';
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      ui.open = open;
+      if (ctx === 'vehicle') {
+        document.getElementById('vehPlateKbWrap')?.classList.toggle('hidden', !open);
+      }
+      refreshPlateContextUI(ctx);
+    } else if (action === 'kb-key') {
+      const ctx = target.dataset.ctx;
+      const kind = target.dataset.kind;
+      const val = target.dataset.val || '';
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      if (kind === 'prov') {
+        const cur = normalizePlate(ui.value);
+        const hasProvPrefix = PROVINCE_PREFIXES.includes(cur.slice(0, 1));
+        ui.value = (hasProvPrefix ? val + cur.slice(1) : val + cur).slice(0, 8);
+        ui.mode = 'alnum';
+      } else {
+        const cur = normalizePlate(ui.value);
+        if (cur.length < 8) {
+          ui.value = cur + val;
         }
       }
+      refreshPlateContextUI(ctx);
+    } else if (action === 'kb-backspace') {
+      const ctx = target.dataset.ctx;
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      const cur = normalizePlate(ui.value);
+      ui.value = cur.slice(0, -1);
+      if (ui.value.length === 0) {
+        ui.mode = 'province';
+      }
+      refreshPlateContextUI(ctx);
     } else if (action === 'sheet-enter-veh') {
       const vid = target.dataset.id;
       const paid = target.dataset.paid === '1';
       const res = recordEntry(state, selectedDate, vid, { paid });
       if (res.record) {
         commitState(res.state);
-        dom.sheetBody.innerHTML = buildEntrySheetBody();
+        refreshPlateContextUI('entry');
         showToast(
           `${res.record.plateSnapshot} ${paid ? `已直接记已缴 +¥${res.record.fee}` : '已登记进场'}`
         );
@@ -1081,21 +1189,22 @@ function setupEvents() {
       const res = recordEntry(state, selectedDate, vid, { allowDuplicate: true });
       if (res.record) {
         commitState(res.state);
-        dom.sheetBody.innerHTML = buildEntrySheetBody();
+        refreshPlateContextUI('entry');
         showToast(`${res.record.plateSnapshot} 已再次登记进场`);
       }
     } else if (action === 'quick-create-enter') {
       const paid = target.dataset.paid === '1';
       const ownerVal = document.getElementById('quickCreateOwnerInput')?.value || '';
-      const addRes = addVehicle(state, { plate: entrySheetSearch, owner: ownerVal });
+      const addRes = addVehicle(state, { plate: plateUi.entry.value, owner: ownerVal });
       if (addRes.error && !addRes.vehicle) {
         showToast(addRes.error);
         return;
       }
       const entRes = recordEntry(addRes.state, selectedDate, addRes.vehicle.id, { paid });
       commitState(entRes.state);
-      entrySheetSearch = '';
-      dom.sheetBody.innerHTML = buildEntrySheetBody();
+      plateUi.entry.value = '';
+      plateUi.entry.mode = 'province';
+      refreshPlateContextUI('entry');
       showToast(
         `新车牌 ${addRes.vehicle.plate} 已入库并${paid ? `直接已缴 +¥${entRes.record.fee}` : '登记进场'}`
       );
@@ -1119,19 +1228,12 @@ function setupEvents() {
     } else if (action === 'jump-to-day') {
       selectedDate = target.dataset.date;
       switchTab('today');
-    } else if (action === 'trigger-install') {
-      if (deferredInstallPrompt) {
-        deferredInstallPrompt.prompt();
-        await deferredInstallPrompt.userChoice;
-        deferredInstallPrompt = null;
-        renderSettingsView();
-        updateInstallUI();
-      }
     } else if (action === 'save-default-fee') {
       const val = document.getElementById('defaultFeeInput')?.value;
       const fee = sanitizeFee(val, state.settings.defaultFee);
-      commitState(updateSettings(state, { defaultFee: fee }));
-      showToast(`默认单次收益已保存为 ¥${fee}`);
+      const nextState = updateSettings(state, { defaultFee: fee, syncAllVehicles: true });
+      commitState(nextState);
+      showToast(`默认收益及全部 ${nextState.vehicles.length} 辆车已同步更新为 ¥${fee}`);
     } else if (action === 'copy-daily-report') {
       const report = buildDailyTextReport(state, selectedDate);
       const ok = await copyTextToClipboard(report);
@@ -1150,11 +1252,6 @@ function setupEvents() {
       showToast('备份文件已开始下载');
     } else if (action === 'trigger-import-json') {
       document.getElementById('importJsonFileInput')?.click();
-    } else if (action === 'load-demo') {
-      const demo = createDemoState(getLocalDateStr());
-      selectedDate = getLocalDateStr();
-      commitState(demo);
-      showToast('已加载演示数据，可直接点「已缴 +¥20」体验');
     } else if (action === 'open-clear-confirm') {
       openClearConfirmSheet();
     } else if (action === 'close-sheet') {
@@ -1182,9 +1279,6 @@ function setupEvents() {
           // Ignore
         }
       }
-    } else if (el.id === 'entrySheetSearchInput') {
-      entrySheetSearch = el.value;
-      refreshEntrySheetPreservingFocus();
     } else if (el.id === 'batchImportTextarea') {
       const parsed = parseBatchVehiclesText(el.value, state.settings.defaultFee);
       const hint = document.getElementById('batchPreviewHint');
@@ -1219,6 +1313,19 @@ function setupEvents() {
     }
   });
 
+  // Collapse built-in plate keyboard when focusing other native inputs inside vehicle form
+  document.addEventListener('focusin', (e) => {
+    if (
+      currentSheetType === 'vehicle-form' &&
+      plateUi.vehicle.open &&
+      e.target?.matches?.('#vehOwnerInput, #vehFeeInput, #vehNoteInput')
+    ) {
+      plateUi.vehicle.open = false;
+      document.getElementById('vehPlateKbWrap')?.classList.add('hidden');
+      refreshPlateContextUI('vehicle');
+    }
+  });
+
   // Form submissions inside Bottom Sheet
   document.addEventListener('submit', (e) => {
     const form = e.target;
@@ -1226,7 +1333,7 @@ function setupEvents() {
       e.preventDefault();
       const vehicleId = form.dataset.vehicleId;
       const payload = {
-        plate: document.getElementById('vehPlateInput')?.value,
+        plate: plateUi.vehicle.value,
         owner: document.getElementById('vehOwnerInput')?.value,
         defaultFee: document.getElementById('vehFeeInput')?.value,
         note: document.getElementById('vehNoteInput')?.value,
@@ -1253,28 +1360,19 @@ function setupEvents() {
       showToast('记录已更新');
     }
   });
-
-  // PWA install prompt
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredInstallPrompt = e;
-    updateInstallUI();
-    if (activeTab === 'settings') renderSettingsView();
-  });
-
-  window.addEventListener('appinstalled', () => {
-    deferredInstallPrompt = null;
-    updateInstallUI();
-    showToast('已添加到手机桌面！');
-  });
 }
 
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {
-        // Ignore registration errors in unsupported contexts
-      });
+      navigator.serviceWorker
+        .register('./sw.js')
+        .then((reg) => {
+          reg.update().catch(() => {});
+        })
+        .catch(() => {
+          // Ignore registration errors in unsupported contexts
+        });
     });
   }
 }

@@ -242,16 +242,24 @@ export async function requestPersistentStorage() {
 }
 
 /**
- * Update global settings.
+ * Update global settings. By default also syncs all existing vehicles' defaultFee
+ * without altering historical entry/paid records.
  */
 export function updateSettings(state, patch) {
   const nextFee = sanitizeFee(patch?.defaultFee, state.settings.defaultFee);
+  const syncAllVehicles = patch?.syncAllVehicles !== false;
   return {
     ...state,
     settings: {
       ...state.settings,
       defaultFee: nextFee,
     },
+    vehicles: syncAllVehicles
+      ? state.vehicles.map((v) => ({
+          ...v,
+          defaultFee: nextFee,
+        }))
+      : state.vehicles,
   };
 }
 
