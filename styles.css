@@ -38,12 +38,18 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
   overflow-x: hidden;
 }
 
 button, input, textarea, select {
   font: inherit;
   color: inherit;
+}
+
+button, a, .kb-key, .plate-slot, .plate-slots-wrap, .record-main, .nav-item, .date-nav-btn, .pay-action-btn {
+  touch-action: manipulation;
 }
 
 button {
@@ -605,7 +611,7 @@ button {
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
-  font-size: 14px;
+  font-size: 16px;
   outline: none;
 }
 
@@ -909,7 +915,7 @@ button {
   border: 1px solid #CBD5E1;
   border-radius: 12px;
   padding: 10px 12px;
-  font-size: 15px;
+  font-size: 16px;
   background: var(--surface);
   outline: none;
 }

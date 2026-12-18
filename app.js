@@ -803,7 +803,7 @@ function buildEntryListHtml() {
             <button class="btn btn-sm btn-success" type="button" data-action="quick-create-enter" data-paid="1">直接已缴</button>
           </div>
         </div>
-        <input id="quickCreateOwnerInput" class="form-input" style="margin-top:8px;padding:7px 10px;font-size:13px;" type="text" placeholder="可选：车主称呼（如 王总）" />
+        <input id="quickCreateOwnerInput" class="form-input" style="margin-top:8px;padding:8px 10px;" type="text" placeholder="可选：车主称呼（如 王总）" />
       </div>`
     : '';
 
@@ -1377,9 +1377,31 @@ function registerServiceWorker() {
   }
 }
 
+function preventMobileZoom() {
+  const stopPinch = (e) => {
+    if (e.touches && e.touches.length > 1) {
+      e.preventDefault();
+    } else if (typeof e.scale === 'number' && e.scale !== 1) {
+      e.preventDefault();
+    }
+  };
+  document.addEventListener('touchstart', stopPinch, { passive: false });
+  document.addEventListener('touchmove', stopPinch, { passive: false });
+
+  const stopGesture = (e) => e.preventDefault();
+  document.addEventListener('gesturestart', stopGesture, { passive: false });
+  document.addEventListener('gesturechange', stopGesture, { passive: false });
+  document.addEventListener('gestureend', stopGesture, { passive: false });
+
+  document.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+  });
+}
+
 /* ---------------- Bootstrap ---------------- */
 
 requestPersistentStorage();
+preventMobileZoom();
 setupEvents();
 registerServiceWorker();
 renderAll();
