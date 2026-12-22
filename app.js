@@ -5,6 +5,7 @@ import {
   formatDateMeta,
   formatTimeStr,
   normalizePlate,
+  extractPlateFromText,
   isValidPlate,
   isNewEnergyPlate,
   splitPlateDisplay,
@@ -23,6 +24,7 @@ import {
   recordEntry,
   markRecordPaid,
   revertRecordToEntered,
+  toggleRecordOperated,
   updateRecord,
   deleteRecord,
   restoreRecord,
@@ -44,10 +46,11 @@ let vehicleFilter = 'active'; // 'active' | 'archived'
 let statsRange = '7d'; // 'today' | '7d' | 'month' | '30d' | 'all'
 let selectedChartKey = null;
 let currentSheetType = null;
+let todayPendingFilter = 'all'; // 'all' | 'unoperated' | 'unpaid'
 
 const plateUi = {
-  entry: { value: '', mode: 'province', open: true },
-  vehicle: { value: '', mode: 'province', open: true },
+  entry: { value: '', mode: 'province', open: true, pasteBoxOpen: false },
+  vehicle: { value: '', mode: 'province', open: true, pasteBoxOpen: false },
 };
 
 const KB_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
@@ -193,56 +196,87 @@ function renderTodayView() {
   const summary = getDaySummary(state, selectedDate);
   const isToday = selectedDate === todayStr;
 
-  const pendingHtml = summary.pendingRecords.length
-    ? summary.pendingRecords
-        .map(
-          (r) => `
-      <div class="record-card is-pending">
+  const filteredPending = summary.pendingRecords.filter((r) => {
+    if (todayPendingFilter === 'unoperated') return !r.operated;
+    if (todayPendingFilter === 'unpaid') return r.status !== 'paid';
+    return true;
+  });
+
+  const pendingHtml = filteredPending.length
+    ? filteredPending
+        .map((r) => {
+          const isPaid = r.status === 'paid';
+          const isOperated = Boolean(r.operated);
+          return `
+      <div class="record-card is-pending is-stack">
         <div class="record-main" data-action="edit-record" data-id="${escapeHtml(r.id)}">
           <div class="record-top-row">
             ${renderPlateBadge(r.plateSnapshot)}
             ${r.ownerSnapshot ? `<span class="owner-tag">${escapeHtml(r.ownerSnapshot)}</span>` : ''}
+          </div>
+          <div class="state-chip-row">
+            <span class="state-chip ${isPaid ? 'is-paid' : 'is-unpaid'}">${isPaid ? `✓ 已收款 ¥${escapeHtml(r.fee)}` : `待收款 ¥${escapeHtml(r.fee)}`}</span>
+            <span class="state-chip ${isOperated ? 'is-operated' : 'is-unoperated'}">${isOperated ? '✓ 我已代缴' : '待我代缴'}</span>
           </div>
           <div class="record-meta-row">
             <span>进场 ${escapeHtml(formatTimeStr(r.enteredAt))}</span>
-            <span class="fee-chip tabular-nums">预计 ¥${escapeHtml(r.fee)}</span>
+            ${isPaid && r.paidAt ? `<span>· 收款 ${escapeHtml(formatTimeStr(r.paidAt))}</span>` : ''}
+            ${isOperated && r.operatedAt ? `<span>· 代缴 ${escapeHtml(formatTimeStr(r.operatedAt))}</span>` : ''}
             ${r.note ? `<span>· ${escapeHtml(r.note)}</span>` : ''}
           </div>
         </div>
-        <div class="record-actions">
-          <button class="pay-action-btn tabular-nums" type="button" data-action="mark-paid" data-id="${escapeHtml(r.id)}">
-            已缴 +¥${escapeHtml(r.fee)}
+        <div class="dual-action-row">
+          <button class="dual-btn tabular-nums ${isPaid ? 'is-done-pay' : 'is-pay'}" type="button" data-action="${isPaid ? 'revert-paid' : 'mark-paid'}" data-id="${escapeHtml(r.id)}">
+            ${isPaid ? `✓ 已收款 ¥${escapeHtml(r.fee)}` : `已收款 +¥${escapeHtml(r.fee)}`}
+          </button>
+          <button class="dual-btn ${isOperated ? 'is-done-op' : 'is-op'}" type="button" data-action="toggle-operated" data-id="${escapeHtml(r.id)}">
+            ${isOperated ? '✓ 我已代缴' : '标记我已代缴'}
           </button>
         </div>
-      </div>`
-        )
+      </div>`;
+        })
         .join('')
     : '';
 
-  const paidHtml = summary.paidRecords.length
-    ? summary.paidRecords
+  const settledHtml = summary.settledRecords.length
+    ? summary.settledRecords
         .map(
           (r) => `
-      <div class="record-card is-paid">
+      <div class="record-card is-paid is-stack">
         <div class="record-main" data-action="edit-record" data-id="${escapeHtml(r.id)}">
           <div class="record-top-row">
             ${renderPlateBadge(r.plateSnapshot)}
             ${r.ownerSnapshot ? `<span class="owner-tag">${escapeHtml(r.ownerSnapshot)}</span>` : ''}
           </div>
+          <div class="state-chip-row">
+            <span class="state-chip is-paid">✓ 已收款 +¥${escapeHtml(r.fee)}</span>
+            <span class="state-chip is-operated">✓ 我已代缴</span>
+          </div>
           <div class="record-meta-row">
-            <span>已缴 ${escapeHtml(formatTimeStr(r.paidAt))}</span>
-            <span class="fee-chip tabular-nums" style="color: var(--success); border-color: var(--success-border); background: var(--success-bg);">+¥${escapeHtml(r.fee)}</span>
+            <span>收款 ${escapeHtml(formatTimeStr(r.paidAt))}</span>
+            <span>· 代缴 ${escapeHtml(formatTimeStr(r.operatedAt || r.paidAt))}</span>
             ${r.note ? `<span>· ${escapeHtml(r.note)}</span>` : ''}
           </div>
         </div>
-        <div class="record-actions">
-          <button class="sub-action-btn" type="button" data-action="revert-paid" data-id="${escapeHtml(r.id)}">撤回</button>
+        <div class="settled-actions-row">
+          <button class="sub-action-btn" type="button" data-action="toggle-operated" data-id="${escapeHtml(r.id)}">取消代缴</button>
+          <button class="sub-action-btn" type="button" data-action="revert-paid" data-id="${escapeHtml(r.id)}">撤回收款</button>
           <button class="sub-action-btn primary-soft" type="button" data-action="second-entry" data-vehicle-id="${escapeHtml(r.vehicleId)}">再记1次</button>
         </div>
       </div>`
         )
         .join('')
     : '';
+
+  const filterRowHtml =
+    summary.pendingCount > 0
+      ? `
+      <div class="filter-chip-row">
+        <button class="filter-chip ${todayPendingFilter === 'all' ? 'active' : ''}" type="button" data-action="set-today-filter" data-filter="all">全部待办 (${summary.pendingCount})</button>
+        <button class="filter-chip ${todayPendingFilter === 'unoperated' ? 'active' : ''}" type="button" data-action="set-today-filter" data-filter="unoperated">待我代缴 (${summary.unoperatedCount})</button>
+        <button class="filter-chip ${todayPendingFilter === 'unpaid' ? 'active' : ''}" type="button" data-action="set-today-filter" data-filter="unpaid">待收款 (${summary.unpaidCount})</button>
+      </div>`
+      : '';
 
   let listContent = '';
   if (summary.enteredCount === 0) {
@@ -255,7 +289,7 @@ function renderTodayView() {
           ${
             hasVehicles
               ? '点击下方按钮从车牌库快速勾今天进场的车，或直接输入新车牌登记。'
-              : '先录入你常代缴的车牌号（支持从手机记事簿直接粘贴多行），以后每天点一下就能记账。'
+              : '先录入你常代缴的车牌号（支持直接粘贴剪贴板车牌或批量导入），以后每天点一下就能记账。'
           }
         </p>
         <div class="btn-row">
@@ -270,20 +304,25 @@ function renderTodayView() {
   } else {
     listContent = `
       <div class="section-head">
-        <h2 class="section-title">待缴费 <span class="count-pill warning tabular-nums">${summary.pendingCount}</span></h2>
-        ${summary.pendingCount > 0 ? '<span style="font-size:12px;color:var(--text-muted)">点绿色按钮确认代缴</span>' : ''}
+        <h2 class="section-title">待处理 <span class="count-pill warning tabular-nums">${summary.pendingCount}</span></h2>
+        ${summary.pendingCount > 0 ? '<span style="font-size:12px;color:var(--text-muted)">两步都完成才算已结清</span>' : ''}
       </div>
+      ${filterRowHtml}
       ${
         pendingHtml ||
-        `<div class="card" style="text-align:center;color:var(--text-muted);font-size:13px;">当前进场车辆已全部缴费完成 🎉</div>`
+        `<div class="card" style="text-align:center;color:var(--text-muted);font-size:13px;">${
+          summary.pendingCount === 0
+            ? '当前进场车辆已全部收款并代缴结清 🎉'
+            : '当前筛选下没有待处理车辆'
+        }</div>`
       }
 
       <div class="section-head">
-        <h2 class="section-title">已缴费 <span class="count-pill success tabular-nums">${summary.paidCount}</span></h2>
+        <h2 class="section-title">已结清 <span class="count-pill success tabular-nums">${summary.settledCount}</span></h2>
       </div>
       ${
-        paidHtml ||
-        `<div class="card" style="text-align:center;color:var(--text-muted);font-size:13px;">还没有已缴费记录，代缴后点绿色按钮即可入账</div>`
+        settledHtml ||
+        `<div class="card" style="text-align:center;color:var(--text-muted);font-size:13px;">完成「已收款」和「我已代缴」两步后会归档到这里</div>`
       }
     `;
   }
@@ -303,11 +342,11 @@ function renderTodayView() {
     <div class="summary-grid">
       <div class="stat-tile is-pending">
         <div class="stat-tile-val">${summary.pendingCount}</div>
-        <div class="stat-tile-label">待缴费</div>
+        <div class="stat-tile-label">待处理</div>
       </div>
       <div class="stat-tile is-paid">
-        <div class="stat-tile-val">${summary.paidCount}</div>
-        <div class="stat-tile-label">已缴费</div>
+        <div class="stat-tile-val">${summary.settledCount}</div>
+        <div class="stat-tile-label">已结清</div>
       </div>
       <div class="stat-tile">
         <div class="stat-tile-val">${summary.enteredCount}</div>
@@ -315,7 +354,7 @@ function renderTodayView() {
       </div>
       <div class="stat-tile is-revenue">
         <div class="stat-tile-val">¥${summary.revenue}</div>
-        <div class="stat-tile-label">当日收益</div>
+        <div class="stat-tile-label">已收收益</div>
       </div>
     </div>
 
@@ -357,8 +396,8 @@ function renderVehiclesView() {
           const dayStatus = getVehicleDayStatus(state, v.id, todayStr);
           const life = vehStatsMap.get(v.id) || { paidCount: 0, totalRevenue: 0 };
           let statusLabel = '今日未进场';
-          if (dayStatus.status === 'pending') statusLabel = `今日待缴 (${dayStatus.pendingCount})`;
-          else if (dayStatus.status === 'paid') statusLabel = `今日已缴 (${dayStatus.paidCount})`;
+          if (dayStatus.status === 'pending') statusLabel = `今日待处理 (${dayStatus.pendingCount})`;
+          else if (dayStatus.status === 'paid') statusLabel = `今日已结清 (${dayStatus.settledCount})`;
 
           return `
         <div class="vehicle-card">
@@ -620,12 +659,15 @@ function renderSettingsView() {
   dom.views.settings.innerHTML = `
     <div class="card">
       <h3 class="setting-card-title">💰 默认单次代缴收益</h3>
-      <p class="setting-desc">修改保存后，将同步更新车牌库中全部已有车辆的单次收益（不影响历史已缴记录）。</p>
+      <p class="setting-desc">点「保存默认价」仅对后续新增车辆生效；点下方按钮可将存量车辆单价一并同步修改（不影响历史已入账记录）。</p>
       <div class="inline-form-row">
         <input id="defaultFeeInput" class="form-input tabular-nums" type="number" min="0" step="1" value="${escapeHtml(state.settings.defaultFee)}" style="max-width:140px;" />
         <span style="color:var(--text-secondary);font-size:14px;">元 / 次</span>
-        <button class="btn btn-primary btn-sm" type="button" data-action="save-default-fee">保存并同步全部车辆</button>
+        <button class="btn btn-primary btn-sm" type="button" data-action="save-default-fee">保存默认价</button>
       </div>
+      <button class="btn btn-secondary btn-block" style="margin-top:10px;" type="button" data-action="open-sync-fee-confirm">
+        同步修改全部存量车辆（共 ${state.vehicles.length} 辆）
+      </button>
     </div>
 
     <div class="card">
@@ -666,7 +708,7 @@ function closeSheet() {
   dom.sheetBody.innerHTML = '';
 }
 
-function renderPlateSlotsBarHtml(ctx, hintText = '点下方车牌键盘快速输入或筛选') {
+function renderPlateSlotsBarHtml(ctx) {
   const ui = plateUi[ctx];
   const chars = normalizePlate(ui.value).slice(0, 8).split('');
   const isNev = chars.length === 8;
@@ -693,6 +735,17 @@ function renderPlateSlotsBarHtml(ctx, hintText = '点下方车牌键盘快速输
     return `<span class="${cls}" role="button" tabindex="0" data-action="focus-plate-slot" data-ctx="${ctx}" data-idx="${idx}">${content}</span>${dot}`;
   }).join('');
 
+  const fallbackHtml = ui.pasteBoxOpen
+    ? `
+      <div class="paste-fallback-box">
+        <div class="paste-fallback-tip">
+          <span>请长按下方框粘贴（将自动提取车牌）</span>
+          <button type="button" style="color:var(--text-muted);font-size:12px;" data-action="close-paste-fallback" data-ctx="${ctx}">取消</button>
+        </div>
+        <input id="platePasteFallbackInput_${ctx}" class="paste-fallback-input" data-paste-ctx="${ctx}" type="text" placeholder="长按粘贴剪贴板内容，如 粤B·88888" />
+      </div>`
+    : '';
+
   return `
     <div class="plate-slots-bar">
       <div class="plate-slots-wrap ${isNev ? 'is-nev' : ''}" aria-label="专用车牌输入框">
@@ -703,11 +756,14 @@ function renderPlateSlotsBarHtml(ctx, hintText = '点下方车牌键盘快速输
       </button>
     </div>
     <div class="plate-input-hint-row">
-      <span>${escapeHtml(hintText)}</span>
+      <div class="plate-tool-left">
+        <button class="paste-pill-btn" type="button" data-action="paste-plate-input" data-ctx="${ctx}">📋 粘贴车牌</button>
+      </div>
       <button class="kb-open-pill" type="button" data-action="kb-toggle" data-ctx="${ctx}" data-open="${ui.open ? '0' : '1'}">
         ${ui.open ? '收起键盘 ▾' : '展开车牌键盘 ▴'}
       </button>
     </div>
+    ${fallbackHtml}
   `;
 }
 
@@ -800,7 +856,7 @@ function buildEntryListHtml() {
           </div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-sm btn-primary" type="button" data-action="quick-create-enter" data-paid="0">入库并进场</button>
-            <button class="btn btn-sm btn-success" type="button" data-action="quick-create-enter" data-paid="1">直接已缴</button>
+            <button class="btn btn-sm btn-success" type="button" data-action="quick-create-enter" data-paid="1">入库已收款</button>
           </div>
         </div>
         <input id="quickCreateOwnerInput" class="form-input" style="margin-top:8px;padding:8px 10px;" type="text" placeholder="可选：车主称呼（如 王总）" />
@@ -821,7 +877,7 @@ function buildEntryListHtml() {
         </div>
         <div class="quick-pick-btns">
           <button class="btn btn-sm btn-primary" type="button" data-action="sheet-enter-veh" data-id="${escapeHtml(v.id)}" data-paid="0">进场</button>
-          <button class="btn btn-sm btn-success" type="button" data-action="sheet-enter-veh" data-id="${escapeHtml(v.id)}" data-paid="1">已缴</button>
+          <button class="btn btn-sm btn-success" type="button" data-action="sheet-enter-veh" data-id="${escapeHtml(v.id)}" data-paid="1">已收款</button>
         </div>
       </div>`
         )
@@ -829,7 +885,7 @@ function buildEntryListHtml() {
     : `<p style="font-size:13px;color:var(--text-muted);text-align:center;padding:12px 0;">
         ${
           activeVehicles.length === 0
-            ? '车牌库暂无车辆，用下方车牌键盘输完车牌可直接入库进场。'
+            ? '车牌库暂无车辆，用下方车牌键盘输完或粘贴车牌可直接入库进场。'
             : kwPlate
               ? '没有匹配的未进场车牌，输满车牌可在上方直接入库进场'
               : '常客车牌今天已全部登记过啦'
@@ -849,7 +905,7 @@ function buildEntryListHtml() {
             <div class="quick-pick-info">
               <div style="display:flex;align-items:center;gap:6px;">
                 ${renderPlateBadge(v.plate, true)}
-                <span class="status-tag ${st.status}">${st.status === 'pending' ? '待缴中' : '已缴'} (${st.enteredCount}次)</span>
+                <span class="status-tag ${st.status}">${st.status === 'pending' ? '待处理' : '已结清'} (${st.enteredCount}次)</span>
               </div>
             </div>
             <button class="sub-action-btn primary-soft" type="button" data-action="sheet-enter-dup" data-id="${escapeHtml(v.id)}">+ 再记1次</button>
@@ -863,11 +919,11 @@ function buildEntryListHtml() {
 }
 
 function openEntrySheet() {
-  plateUi.entry = { value: '', mode: 'province', open: true };
+  plateUi.entry = { value: '', mode: 'province', open: true, pasteBoxOpen: false };
   const dateMeta = formatDateMeta(selectedDate);
   const html = `
     <div id="entryFixedTop" class="entry-fixed-top">
-      ${renderPlateSlotsBarHtml('entry', '点击下方键盘筛选或直接输入新车牌')}
+      ${renderPlateSlotsBarHtml('entry')}
     </div>
     <div id="entryScrollMid" class="entry-scroll-mid">
       ${buildEntryListHtml()}
@@ -884,14 +940,17 @@ function refreshPlateContextUI(ctx) {
     const top = document.getElementById('entryFixedTop');
     const mid = document.getElementById('entryScrollMid');
     const kb = document.getElementById('entryFixedKb');
-    if (top) top.innerHTML = renderPlateSlotsBarHtml('entry', '点击下方键盘筛选或直接输入新车牌');
+    if (top) top.innerHTML = renderPlateSlotsBarHtml('entry');
     if (mid) mid.innerHTML = buildEntryListHtml();
     if (kb) kb.innerHTML = renderPlateKeyboardHtml('entry');
   } else if (ctx === 'vehicle' && currentSheetType === 'vehicle-form') {
     const slotsWrap = document.getElementById('vehPlateSlotsWrap');
     const kbWrap = document.getElementById('vehPlateKbWrap');
-    if (slotsWrap) slotsWrap.innerHTML = renderPlateSlotsBarHtml('vehicle', '点击车牌格切换省份/字母数字输入');
-    if (kbWrap) kbWrap.innerHTML = renderPlateKeyboardHtml('vehicle');
+    if (slotsWrap) slotsWrap.innerHTML = renderPlateSlotsBarHtml('vehicle');
+    if (kbWrap) {
+      kbWrap.classList.toggle('hidden', !plateUi.vehicle.open);
+      kbWrap.innerHTML = renderPlateKeyboardHtml('vehicle');
+    }
   }
 }
 
@@ -901,6 +960,7 @@ function openVehicleFormSheet(vehicleId = null) {
     value: editing ? editing.plate : '',
     mode: editing ? 'alnum' : 'province',
     open: !editing,
+    pasteBoxOpen: false,
   };
   const title = editing ? '管理车辆信息' : '新增车牌';
   const html = `
@@ -908,7 +968,7 @@ function openVehicleFormSheet(vehicleId = null) {
       <div class="form-group">
         <label class="form-label">车牌号码 *</label>
         <div id="vehPlateSlotsWrap">
-          ${renderPlateSlotsBarHtml('vehicle', '点击车牌格切换省份/字母数字输入')}
+          ${renderPlateSlotsBarHtml('vehicle')}
         </div>
         <div id="vehPlateKbWrap" class="plate-kb-box ${plateUi.vehicle.open ? '' : 'hidden'}">
           ${renderPlateKeyboardHtml('vehicle')}
@@ -965,13 +1025,26 @@ function openBatchImportSheet() {
 function openRecordEditSheet(recordId) {
   const rec = state.records.find((r) => r.id === recordId);
   if (!rec) return;
+  const isPaid = rec.status === 'paid';
+  const isOperated = Boolean(rec.operated);
   const html = `
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
       ${renderPlateBadge(rec.plateSnapshot)}
       ${rec.ownerSnapshot ? `<span class="owner-tag">${escapeHtml(rec.ownerSnapshot)}</span>` : ''}
-      <span class="status-tag ${rec.status === 'paid' ? 'paid' : 'pending'}">${rec.status === 'paid' ? '已缴费' : '待缴费'}</span>
+      <span class="state-chip ${isPaid ? 'is-paid' : 'is-unpaid'}">${isPaid ? '已收款' : '待收款'}</span>
+      <span class="state-chip ${isOperated ? 'is-operated' : 'is-unoperated'}">${isOperated ? '我已代缴' : '待我代缴'}</span>
     </div>
     <form id="recordEditForm" data-record-id="${escapeHtml(rec.id)}">
+      <div class="form-group">
+        <label class="checkbox-row" style="margin-bottom:10px;">
+          <input id="recPaidInput" type="checkbox" ${isPaid ? 'checked' : ''} />
+          <span>车主已付款（计入收益）</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="recOperatedInput" type="checkbox" ${isOperated ? 'checked' : ''} />
+          <span>我已操作代缴（已完成停车缴费）</span>
+        </label>
+      </div>
       <div class="form-group">
         <label class="form-label">本次代缴收益（元）</label>
         <input id="recFeeInput" class="form-input tabular-nums" type="number" min="0" step="1" value="${escapeHtml(rec.fee)}" />
@@ -985,6 +1058,22 @@ function openRecordEditSheet(recordId) {
     </form>
   `;
   openSheet('编辑当日记录', html, 'record-edit');
+}
+
+function openSyncFeeConfirmSheet(targetFee) {
+  const html = `
+    <p style="font-size:14px;color:var(--text-secondary);margin-top:0;">
+      确定将默认单价及车牌库中全部 <strong>${state.vehicles.length}</strong> 辆存量车的单次收益统一修改为 <strong style="color:var(--primary)">¥${escapeHtml(targetFee)}</strong> 吗？
+    </p>
+    <p style="font-size:12px;color:var(--text-muted);margin-top:0;">
+      放心：历史上已经记过账的记录金额不会被改动。
+    </p>
+    <div style="display:flex;gap:10px;margin-top:14px;">
+      <button class="btn btn-secondary" style="flex:1" type="button" data-action="close-sheet">取消</button>
+      <button class="btn btn-primary" style="flex:1" type="button" data-action="confirm-sync-all-vehicles" data-fee="${escapeHtml(targetFee)}">确认同步修改</button>
+    </div>
+  `;
+  openSheet('同步存量车辆单价', html, 'sync-fee-confirm');
 }
 
 function openClearConfirmSheet() {
@@ -1040,13 +1129,16 @@ function setupEvents() {
       renderTodayView();
     } else if (action === 'open-entry-sheet') {
       openEntrySheet();
+    } else if (action === 'set-today-filter') {
+      todayPendingFilter = target.dataset.filter || 'all';
+      renderTodayView();
     } else if (action === 'mark-paid') {
       const id = target.dataset.id;
       const before = state.records.find((r) => r.id === id);
       if (!before) return;
       const res = markRecordPaid(state, id);
       commitState(res.state);
-      showToast(`${before.plateSnapshot} 已缴 +¥${res.record.fee}`, {
+      showToast(`${before.plateSnapshot} 已收款 +¥${res.record.fee}`, {
         onUndo: () => commitState(restoreRecord(state, before)),
       });
     } else if (action === 'revert-paid') {
@@ -1055,9 +1147,23 @@ function setupEvents() {
       if (!before) return;
       const res = revertRecordToEntered(state, id);
       commitState(res.state);
-      showToast(`已将 ${before.plateSnapshot} 撤回待缴费`, {
+      showToast(`已将 ${before.plateSnapshot} 撤回待收款`, {
         onUndo: () => commitState(restoreRecord(state, before)),
       });
+    } else if (action === 'toggle-operated') {
+      const id = target.dataset.id;
+      const before = state.records.find((r) => r.id === id);
+      if (!before) return;
+      const res = toggleRecordOperated(state, id);
+      commitState(res.state);
+      showToast(
+        res.record.operated
+          ? `已标记 ${before.plateSnapshot} 我已代缴`
+          : `已取消 ${before.plateSnapshot} 我已代缴标记`,
+        {
+          onUndo: () => commitState(restoreRecord(state, before)),
+        }
+      );
     } else if (action === 'second-entry') {
       const vehId = target.dataset.vehicleId;
       const res = recordEntry(state, selectedDate, vehId, { allowDuplicate: true });
@@ -1192,6 +1298,37 @@ function setupEvents() {
         refreshPlateContextUI('entry');
         showToast(`${res.record.plateSnapshot} 已再次登记进场`);
       }
+    } else if (action === 'paste-plate-input') {
+      const ctx = target.dataset.ctx;
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      try {
+        if (!navigator.clipboard?.readText) {
+          throw new Error('no-clipboard-api');
+        }
+        const rawText = await navigator.clipboard.readText();
+        const extracted = extractPlateFromText(rawText);
+        if (!extracted) {
+          showToast('剪贴板中没有识别到车牌号');
+          return;
+        }
+        ui.value = extracted;
+        ui.mode = 'alnum';
+        ui.pasteBoxOpen = false;
+        refreshPlateContextUI(ctx);
+        showToast(`已粘贴车牌：${extracted}`);
+      } catch {
+        ui.pasteBoxOpen = true;
+        refreshPlateContextUI(ctx);
+        const fb = document.getElementById(`platePasteFallbackInput_${ctx}`);
+        if (fb) fb.focus();
+      }
+    } else if (action === 'close-paste-fallback') {
+      const ctx = target.dataset.ctx;
+      const ui = plateUi[ctx];
+      if (!ui) return;
+      ui.pasteBoxOpen = false;
+      refreshPlateContextUI(ctx);
     } else if (action === 'quick-create-enter') {
       const paid = target.dataset.paid === '1';
       const ownerVal = document.getElementById('quickCreateOwnerInput')?.value || '';
@@ -1206,7 +1343,7 @@ function setupEvents() {
       plateUi.entry.mode = 'province';
       refreshPlateContextUI('entry');
       showToast(
-        `新车牌 ${addRes.vehicle.plate} 已入库并${paid ? `直接已缴 +¥${entRes.record.fee}` : '登记进场'}`
+        `新车牌 ${addRes.vehicle.plate} 已入库并${paid ? `已收款 +¥${entRes.record.fee}` : '登记进场'}`
       );
     } else if (action === 'submit-batch-import') {
       const text = document.getElementById('batchImportTextarea')?.value || '';
@@ -1231,9 +1368,23 @@ function setupEvents() {
     } else if (action === 'save-default-fee') {
       const val = document.getElementById('defaultFeeInput')?.value;
       const fee = sanitizeFee(val, state.settings.defaultFee);
+      const nextState = updateSettings(state, { defaultFee: fee, syncAllVehicles: false });
+      commitState(nextState);
+      showToast(`默认单价已保存为 ¥${fee}（后续新增车辆将按此价格）`);
+    } else if (action === 'open-sync-fee-confirm') {
+      if (state.vehicles.length === 0) {
+        showToast('当前车牌库暂无存量车辆');
+        return;
+      }
+      const val = document.getElementById('defaultFeeInput')?.value;
+      const fee = sanitizeFee(val, state.settings.defaultFee);
+      openSyncFeeConfirmSheet(fee);
+    } else if (action === 'confirm-sync-all-vehicles') {
+      const fee = sanitizeFee(target.dataset.fee, state.settings.defaultFee);
       const nextState = updateSettings(state, { defaultFee: fee, syncAllVehicles: true });
       commitState(nextState);
-      showToast(`默认收益及全部 ${nextState.vehicles.length} 辆车已同步更新为 ¥${fee}`);
+      closeSheet();
+      showToast(`已将默认单价及全部 ${nextState.vehicles.length} 辆存量车同步改为 ¥${fee}`);
     } else if (action === 'copy-daily-report') {
       const report = buildDailyTextReport(state, selectedDate);
       const ok = await copyTextToClipboard(report);
@@ -1278,6 +1429,17 @@ function setupEvents() {
         } catch {
           // Ignore
         }
+      }
+    } else if (el.dataset?.pasteCtx) {
+      const ctx = el.dataset.pasteCtx;
+      const ui = plateUi[ctx];
+      const extracted = extractPlateFromText(el.value);
+      if (ui && extracted) {
+        ui.value = extracted;
+        ui.mode = 'alnum';
+        ui.pasteBoxOpen = false;
+        refreshPlateContextUI(ctx);
+        showToast(`已提取车牌：${extracted}`);
       }
     } else if (el.id === 'batchImportTextarea') {
       const parsed = parseBatchVehiclesText(el.value, state.settings.defaultFee);
@@ -1354,7 +1516,9 @@ function setupEvents() {
       const recordId = form.dataset.recordId;
       const fee = document.getElementById('recFeeInput')?.value;
       const note = document.getElementById('recNoteInput')?.value;
-      const res = updateRecord(state, recordId, { fee, note });
+      const status = document.getElementById('recPaidInput')?.checked ? 'paid' : 'entered';
+      const operated = Boolean(document.getElementById('recOperatedInput')?.checked);
+      const res = updateRecord(state, recordId, { fee, note, status, operated });
       commitState(res.state);
       closeSheet();
       showToast('记录已更新');

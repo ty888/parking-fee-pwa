@@ -90,6 +90,22 @@ export function normalizePlate(raw) {
     .replace(/[\s·•\.\-_]/g, '');
 }
 
+const PLATE_EXTRACT_REGEX = /[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼使领][A-Za-z](?:[\s·•\.\-]*[A-Za-z0-9]){5,6}/;
+
+/**
+ * Extract a Chinese license plate from arbitrary clipboard text (e.g. WeChat messages).
+ */
+export function extractPlateFromText(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const match = text.match(PLATE_EXTRACT_REGEX);
+  if (match) return normalizePlate(match[0]).slice(0, 8);
+  // Fallback: keep only alphanumeric characters (e.g. tail digits like "8866")
+  return normalizePlate(text)
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 8);
+}
+
 /**
  * Check whether a normalized plate looks like a valid Chinese plate (7 or 8 chars).
  */
@@ -144,7 +160,7 @@ export function createEmptyState(defaultFee = DEFAULT_FEE) {
 /**
  * Normalize/migrate raw parsed JSON into a safe state shape.
  */
-export function normalizeState(raw) {
+export function normalizeState(raw, todayStr = getLocalDateStr()) {
   const base = createEmptyState();
   if (!raw || typeof raw !== 'object') return base;
 
@@ -181,6 +197,13 @@ export function normalizeState(raw) {
         if (seenRecIds.has(id)) id = createId('rec');
         seenRecIds.add(id);
         const status = r.status === 'paid' ? 'paid' : 'entered';
+        const hasOperatedField = r.operated !== undefined;
+        // Historical paid records prior to today migrate gracefully as operated=true
+        const operated = hasOperatedField
+          ? Boolean(r.operated)
+          : status === 'paid' && String(r.date) < todayStr;
+        const paidAt = status === 'paid' ? (r.paidAt || r.enteredAt || new Date().toISOString()) : null;
+        const operatedAt = operated ? (r.operatedAt || paidAt || r.enteredAt || new Date().toISOString()) : null;
         return {
           id,
           date: String(r.date),
@@ -188,9 +211,11 @@ export function normalizeState(raw) {
           plateSnapshot: normalizePlate(r.plateSnapshot || r.plate || ''),
           ownerSnapshot: String(r.ownerSnapshot || '').trim().slice(0, 30),
           status,
+          operated,
           fee: sanitizeFee(r.fee, defaultFee),
           enteredAt: r.enteredAt || new Date().toISOString(),
-          paidAt: status === 'paid' ? (r.paidAt || r.enteredAt || new Date().toISOString()) : null,
+          paidAt,
+          operatedAt,
           note: String(r.note || '').trim().slice(0, 80),
         };
       })
@@ -242,12 +267,12 @@ export async function requestPersistentStorage() {
 }
 
 /**
- * Update global settings. By default also syncs all existing vehicles' defaultFee
- * without altering historical entry/paid records.
+ * Update global settings. Only syncs existing vehicles when syncAllVehicles === true.
+ * Never alters historical records.
  */
 export function updateSettings(state, patch) {
   const nextFee = sanitizeFee(patch?.defaultFee, state.settings.defaultFee);
-  const syncAllVehicles = patch?.syncAllVehicles !== false;
+  const syncAllVehicles = patch?.syncAllVehicles === true;
   return {
     ...state,
     settings: {
@@ -478,6 +503,7 @@ export function recordEntry(state, dateStr, vehicleId, options = {}) {
 
   const {
     paid = false,
+    operated = false,
     fee,
     note = '',
     allowDuplicate = false,
@@ -499,9 +525,11 @@ export function recordEntry(state, dateStr, vehicleId, options = {}) {
     plateSnapshot: vehicle.plate,
     ownerSnapshot: vehicle.owner,
     status: paid ? 'paid' : 'entered',
+    operated: Boolean(operated),
     fee: sanitizeFee(fee, vehicle.defaultFee ?? state.settings.defaultFee),
     enteredAt: ts,
     paidAt: paid ? ts : null,
+    operatedAt: operated ? ts : null,
     note: String(note || '').trim().slice(0, 80),
   };
 
@@ -563,14 +591,46 @@ export function revertRecordToEntered(state, recordId) {
 }
 
 /**
- * Update fee or note on a record.
+ * Toggle whether I have already operated the parking fee payment for this record.
  */
-export function updateRecord(state, recordId, patch) {
+export function toggleRecordOperated(state, recordId, nextOperated, now = new Date()) {
   const target = state.records.find((r) => r.id === recordId);
   if (!target) return { state, record: null };
 
+  const flag = nextOperated !== undefined ? Boolean(nextOperated) : !target.operated;
+  const ts = now instanceof Date ? now.toISOString() : String(now);
   const updated = {
     ...target,
+    operated: flag,
+    operatedAt: flag ? ts : null,
+  };
+
+  return {
+    state: {
+      ...state,
+      records: state.records.map((r) => (r.id === recordId ? updated : r)),
+    },
+    record: updated,
+  };
+}
+
+/**
+ * Update fee, note, payment status, or operated status on a record.
+ */
+export function updateRecord(state, recordId, patch, now = new Date()) {
+  const target = state.records.find((r) => r.id === recordId);
+  if (!target) return { state, record: null };
+
+  const ts = now instanceof Date ? now.toISOString() : String(now);
+  const nextStatus = patch?.status !== undefined ? (patch.status === 'paid' ? 'paid' : 'entered') : target.status;
+  const nextOperated = patch?.operated !== undefined ? Boolean(patch.operated) : Boolean(target.operated);
+
+  const updated = {
+    ...target,
+    status: nextStatus,
+    paidAt: nextStatus === 'paid' ? (target.paidAt || ts) : null,
+    operated: nextOperated,
+    operatedAt: nextOperated ? (target.operatedAt || ts) : null,
     fee: patch?.fee !== undefined ? sanitizeFee(patch.fee, target.fee) : target.fee,
     note: patch?.note !== undefined ? String(patch.note).trim().slice(0, 80) : target.note,
   };
@@ -619,15 +679,25 @@ export function restoreRecord(state, record) {
 
 /**
  * Get summary and separated lists for a specific YYYY-MM-DD.
+ * A record is considered settled only when BOTH paid (owner paid me) AND operated (I paid parking fee).
+ * Revenue is always computed strictly from status === 'paid'.
  */
 export function getDaySummary(state, dateStr) {
   const dayRecords = state.records.filter((r) => r.date === dateStr);
   const pendingRecords = dayRecords
-    .filter((r) => r.status === 'entered')
+    .filter((r) => r.status !== 'paid' || !r.operated)
     .sort((a, b) => String(b.enteredAt).localeCompare(String(a.enteredAt)));
-  const paidRecords = dayRecords
-    .filter((r) => r.status === 'paid')
-    .sort((a, b) => String(b.paidAt || b.enteredAt).localeCompare(String(a.paidAt || a.enteredAt)));
+  const settledRecords = dayRecords
+    .filter((r) => r.status === 'paid' && Boolean(r.operated))
+    .sort((a, b) =>
+      String(b.operatedAt || b.paidAt || b.enteredAt).localeCompare(
+        String(a.operatedAt || a.paidAt || a.enteredAt)
+      )
+    );
+  const paidRecords = dayRecords.filter((r) => r.status === 'paid');
+  const unpaidCount = dayRecords.filter((r) => r.status !== 'paid').length;
+  const unoperatedCount = dayRecords.filter((r) => !r.operated).length;
+  const operatedCount = dayRecords.filter((r) => Boolean(r.operated)).length;
 
   const revenue = paidRecords.reduce((sum, r) => sum + sanitizeFee(r.fee, 0), 0);
 
@@ -635,9 +705,14 @@ export function getDaySummary(state, dateStr) {
     date: dateStr,
     enteredCount: dayRecords.length,
     pendingCount: pendingRecords.length,
+    unpaidCount,
+    unoperatedCount,
     paidCount: paidRecords.length,
+    operatedCount,
+    settledCount: settledRecords.length,
     revenue: Math.round(revenue * 100) / 100,
     pendingRecords,
+    settledRecords,
     paidRecords,
     allRecords: dayRecords,
   };
@@ -648,16 +723,22 @@ export function getDaySummary(state, dateStr) {
  */
 export function getVehicleDayStatus(state, vehicleId, dateStr) {
   const recs = state.records.filter((r) => r.date === dateStr && r.vehicleId === vehicleId);
-  const pendingCount = recs.filter((r) => r.status === 'entered').length;
+  const unpaidCount = recs.filter((r) => r.status !== 'paid').length;
+  const unoperatedCount = recs.filter((r) => !r.operated).length;
+  const pendingCount = recs.filter((r) => r.status !== 'paid' || !r.operated).length;
+  const settledCount = recs.filter((r) => r.status === 'paid' && Boolean(r.operated)).length;
   const paidCount = recs.filter((r) => r.status === 'paid').length;
   let status = 'none';
   if (pendingCount > 0) status = 'pending';
-  else if (paidCount > 0) status = 'paid';
+  else if (settledCount > 0) status = 'paid';
 
   return {
     enteredCount: recs.length,
     pendingCount,
+    unpaidCount,
+    unoperatedCount,
     paidCount,
+    settledCount,
     status,
   };
 }
@@ -891,25 +972,27 @@ export function buildDailyTextReport(state, dateStr = getLocalDateStr()) {
   const meta = formatDateMeta(dateStr);
   const lines = [
     `【代缴停车日报】${meta.fullLabel}`,
-    `总进场：${summary.enteredCount} 辆｜已代缴：${summary.paidCount} 辆｜待缴费：${summary.pendingCount} 辆`,
-    `今日收益：¥${summary.revenue}`,
+    `总进场：${summary.enteredCount} 辆｜已结清：${summary.settledCount} 辆｜待处理：${summary.pendingCount} 辆（待收款 ${summary.unpaidCount} / 待代缴 ${summary.unoperatedCount}）`,
+    `今日已收收益：¥${summary.revenue}`,
   ];
 
   if (summary.pendingRecords.length > 0) {
     lines.push('');
-    lines.push('⏳ 待缴费：');
+    lines.push('⏳ 待处理：');
     for (const r of summary.pendingRecords) {
       const owner = r.ownerSnapshot ? `（${r.ownerSnapshot}）` : '';
-      lines.push(`- ${r.plateSnapshot}${owner} ¥${r.fee} [${formatTimeStr(r.enteredAt)}进场]`);
+      const payLabel = r.status === 'paid' ? '已收款' : '待收款';
+      const opLabel = r.operated ? '我已代缴' : '待代缴';
+      lines.push(`- ${r.plateSnapshot}${owner} ¥${r.fee} [${payLabel}·${opLabel}]`);
     }
   }
 
-  if (summary.paidRecords.length > 0) {
+  if (summary.settledRecords.length > 0) {
     lines.push('');
-    lines.push('✅ 已缴费：');
-    for (const r of summary.paidRecords) {
+    lines.push('✅ 已结清：');
+    for (const r of summary.settledRecords) {
       const owner = r.ownerSnapshot ? `（${r.ownerSnapshot}）` : '';
-      lines.push(`- ${r.plateSnapshot}${owner} +¥${r.fee} [${formatTimeStr(r.paidAt)}已缴]`);
+      lines.push(`- ${r.plateSnapshot}${owner} +¥${r.fee} [已收款·我已代缴]`);
     }
   }
 
