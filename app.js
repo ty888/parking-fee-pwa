@@ -210,15 +210,18 @@ function renderTodayView() {
           return `
       <div class="record-card is-pending is-stack">
         <div class="record-main" data-action="edit-record" data-id="${escapeHtml(r.id)}">
-          <div class="record-top-row">
-            ${renderPlateBadge(r.plateSnapshot)}
-            ${r.ownerSnapshot ? `<span class="owner-tag">${escapeHtml(r.ownerSnapshot)}</span>` : ''}
-          </div>
-          <div class="state-chip-row">
-            <span class="state-chip ${isPaid ? 'is-paid' : 'is-unpaid'}">${isPaid ? `✓ 已收款 ¥${escapeHtml(r.fee)}` : `待收款 ¥${escapeHtml(r.fee)}`}</span>
-            <span class="state-chip ${isOperated ? 'is-operated' : 'is-unoperated'}">${isOperated ? '✓ 我已代缴' : '待我代缴'}</span>
+          <div class="record-top-row is-compact">
+            <div class="record-plate-group">
+              ${renderPlateBadge(r.plateSnapshot, true)}
+              ${r.ownerSnapshot ? `<span class="owner-tag" style="font-size:13px">${escapeHtml(r.ownerSnapshot)}</span>` : ''}
+            </div>
+            <div class="record-status-group">
+              <span class="state-chip ${isPaid ? 'is-paid' : 'is-unpaid'}">${isPaid ? '✓已收款' : '待收款'}</span>
+              <span class="state-chip ${isOperated ? 'is-operated' : 'is-unoperated'}">${isOperated ? '✓已代缴' : '待代缴'}</span>
+            </div>
           </div>
           <div class="record-meta-row">
+            <span class="fee-chip tabular-nums">¥${escapeHtml(r.fee)}</span>
             <span>进场 ${escapeHtml(formatTimeStr(r.enteredAt))}</span>
             ${isPaid && r.paidAt ? `<span>· 收款 ${escapeHtml(formatTimeStr(r.paidAt))}</span>` : ''}
             ${isOperated && r.operatedAt ? `<span>· 代缴 ${escapeHtml(formatTimeStr(r.operatedAt))}</span>` : ''}
@@ -230,7 +233,7 @@ function renderTodayView() {
             ${isPaid ? `✓ 已收款 ¥${escapeHtml(r.fee)}` : `已收款 +¥${escapeHtml(r.fee)}`}
           </button>
           <button class="dual-btn ${isOperated ? 'is-done-op' : 'is-op'}" type="button" data-action="toggle-operated" data-id="${escapeHtml(r.id)}">
-            ${isOperated ? '✓ 我已代缴' : '标记我已代缴'}
+            ${isOperated ? '✓ 已代缴' : '标记已代缴'}
           </button>
         </div>
       </div>`;
@@ -244,15 +247,18 @@ function renderTodayView() {
           (r) => `
       <div class="record-card is-paid is-stack">
         <div class="record-main" data-action="edit-record" data-id="${escapeHtml(r.id)}">
-          <div class="record-top-row">
-            ${renderPlateBadge(r.plateSnapshot)}
-            ${r.ownerSnapshot ? `<span class="owner-tag">${escapeHtml(r.ownerSnapshot)}</span>` : ''}
-          </div>
-          <div class="state-chip-row">
-            <span class="state-chip is-paid">✓ 已收款 +¥${escapeHtml(r.fee)}</span>
-            <span class="state-chip is-operated">✓ 我已代缴</span>
+          <div class="record-top-row is-compact">
+            <div class="record-plate-group">
+              ${renderPlateBadge(r.plateSnapshot, true)}
+              ${r.ownerSnapshot ? `<span class="owner-tag" style="font-size:13px">${escapeHtml(r.ownerSnapshot)}</span>` : ''}
+            </div>
+            <div class="record-status-group">
+              <span class="state-chip is-paid">✓已收款</span>
+              <span class="state-chip is-operated">✓已代缴</span>
+            </div>
           </div>
           <div class="record-meta-row">
+            <span class="fee-chip tabular-nums" style="color: var(--success); border-color: var(--success-border); background: var(--success-bg);">+¥${escapeHtml(r.fee)}</span>
             <span>收款 ${escapeHtml(formatTimeStr(r.paidAt))}</span>
             <span>· 代缴 ${escapeHtml(formatTimeStr(r.operatedAt || r.paidAt))}</span>
             ${r.note ? `<span>· ${escapeHtml(r.note)}</span>` : ''}
@@ -773,18 +779,18 @@ function renderPlateKeyboardHtml(ctx) {
 
   if (ui.mode === 'province') {
     const provBtns = PROVINCE_PREFIXES.map(
-      (p) => `<button type="button" class="kb-key is-prov" data-action="kb-key" data-ctx="${ctx}" data-kind="prov" data-val="${p}">${p}</button>`
+      (p) => `<button type="button" class="kb-key is-prov" data-kb-instant="1" data-action="kb-key" data-ctx="${ctx}" data-kind="prov" data-val="${p}">${p}</button>`
     ).join('');
     return `
       <div class="plate-keyboard">
         <div class="kb-prov-grid">
           ${provBtns}
-          <button type="button" class="kb-key is-func is-prov" data-action="kb-backspace" data-ctx="${ctx}" aria-label="退格">⌫</button>
+          <button type="button" class="kb-key is-func is-prov" data-kb-instant="1" data-action="kb-backspace" data-ctx="${ctx}" aria-label="退格">⌫</button>
         </div>
         <div class="kb-row" style="margin-top:6px;">
-          <button type="button" class="kb-key is-primary-func is-wide" data-action="kb-switch-mode" data-ctx="${ctx}" data-mode="alnum">数字/字母 (搜尾号)</button>
-          <button type="button" class="kb-key is-func" data-action="clear-plate-input" data-ctx="${ctx}">清空</button>
-          <button type="button" class="kb-key is-func" data-action="kb-toggle" data-ctx="${ctx}" data-open="0">收起</button>
+          <button type="button" class="kb-key is-primary-func is-wide" data-kb-instant="1" data-action="kb-switch-mode" data-ctx="${ctx}" data-mode="alnum">数字/字母 (搜尾号)</button>
+          <button type="button" class="kb-key is-func" data-kb-instant="1" data-action="clear-plate-input" data-ctx="${ctx}">清空</button>
+          <button type="button" class="kb-key is-func" data-kb-instant="1" data-action="kb-toggle" data-ctx="${ctx}" data-open="0">收起</button>
         </div>
       </div>
     `;
@@ -793,7 +799,7 @@ function renderPlateKeyboardHtml(ctx) {
   const makeKeys = (arr) =>
     arr
       .map(
-        (k) => `<button type="button" class="kb-key" data-action="kb-key" data-ctx="${ctx}" data-kind="alnum" data-val="${k}">${k}</button>`
+        (k) => `<button type="button" class="kb-key" data-kb-instant="1" data-action="kb-key" data-ctx="${ctx}" data-kind="alnum" data-val="${k}">${k}</button>`
       )
       .join('');
 
@@ -807,13 +813,13 @@ function renderPlateKeyboardHtml(ctx) {
         <span class="kb-spacer"></span>
       </div>
       <div class="kb-row">
-        <button type="button" class="kb-key is-func is-wide" data-action="kb-switch-mode" data-ctx="${ctx}" data-mode="province">省</button>
+        <button type="button" class="kb-key is-func is-wide" data-kb-instant="1" data-action="kb-switch-mode" data-ctx="${ctx}" data-mode="province">省</button>
         ${makeKeys(KB_ROW_3)}
-        <button type="button" class="kb-key is-func is-wide" data-action="kb-backspace" data-ctx="${ctx}" aria-label="退格">⌫</button>
+        <button type="button" class="kb-key is-func is-wide" data-kb-instant="1" data-action="kb-backspace" data-ctx="${ctx}" aria-label="退格">⌫</button>
       </div>
       <div class="kb-row">
-        <button type="button" class="kb-key is-func" data-action="clear-plate-input" data-ctx="${ctx}">快速清空</button>
-        <button type="button" class="kb-key is-func" data-action="kb-toggle" data-ctx="${ctx}" data-open="0">收起键盘 ▾</button>
+        <button type="button" class="kb-key is-func" data-kb-instant="1" data-action="clear-plate-input" data-ctx="${ctx}">快速清空</button>
+        <button type="button" class="kb-key is-func" data-kb-instant="1" data-action="kb-toggle" data-ctx="${ctx}" data-open="0">收起键盘 ▾</button>
       </div>
     </div>
   `;
@@ -921,6 +927,7 @@ function buildEntryListHtml() {
 function openEntrySheet() {
   plateUi.entry = { value: '', mode: 'province', open: true, pasteBoxOpen: false };
   const dateMeta = formatDateMeta(selectedDate);
+  const initSig = `${plateUi.entry.open}_${plateUi.entry.mode}`;
   const html = `
     <div id="entryFixedTop" class="entry-fixed-top">
       ${renderPlateSlotsBarHtml('entry')}
@@ -928,7 +935,7 @@ function openEntrySheet() {
     <div id="entryScrollMid" class="entry-scroll-mid">
       ${buildEntryListHtml()}
     </div>
-    <div id="entryFixedKb" class="entry-fixed-kb">
+    <div id="entryFixedKb" class="entry-fixed-kb" data-kb-sig="${initSig}">
       ${renderPlateKeyboardHtml('entry')}
     </div>
   `;
@@ -936,20 +943,29 @@ function openEntrySheet() {
 }
 
 function refreshPlateContextUI(ctx) {
+  const ui = plateUi[ctx];
+  const nextSig = `${ui.open}_${ui.mode}`;
   if (ctx === 'entry' && currentSheetType === 'entry') {
     const top = document.getElementById('entryFixedTop');
     const mid = document.getElementById('entryScrollMid');
     const kb = document.getElementById('entryFixedKb');
     if (top) top.innerHTML = renderPlateSlotsBarHtml('entry');
     if (mid) mid.innerHTML = buildEntryListHtml();
-    if (kb) kb.innerHTML = renderPlateKeyboardHtml('entry');
+    // Only rebuild keyboard DOM when open state or mode actually changes
+    if (kb && kb.dataset.kbSig !== nextSig) {
+      kb.innerHTML = renderPlateKeyboardHtml('entry');
+      kb.dataset.kbSig = nextSig;
+    }
   } else if (ctx === 'vehicle' && currentSheetType === 'vehicle-form') {
     const slotsWrap = document.getElementById('vehPlateSlotsWrap');
     const kbWrap = document.getElementById('vehPlateKbWrap');
     if (slotsWrap) slotsWrap.innerHTML = renderPlateSlotsBarHtml('vehicle');
     if (kbWrap) {
-      kbWrap.classList.toggle('hidden', !plateUi.vehicle.open);
-      kbWrap.innerHTML = renderPlateKeyboardHtml('vehicle');
+      kbWrap.classList.toggle('hidden', !ui.open);
+      if (kbWrap.dataset.kbSig !== nextSig) {
+        kbWrap.innerHTML = renderPlateKeyboardHtml('vehicle');
+        kbWrap.dataset.kbSig = nextSig;
+      }
     }
   }
 }
@@ -962,6 +978,7 @@ function openVehicleFormSheet(vehicleId = null) {
     open: !editing,
     pasteBoxOpen: false,
   };
+  const initSig = `${plateUi.vehicle.open}_${plateUi.vehicle.mode}`;
   const title = editing ? '管理车辆信息' : '新增车牌';
   const html = `
     <form id="vehicleForm" data-vehicle-id="${editing ? escapeHtml(editing.id) : ''}">
@@ -970,7 +987,7 @@ function openVehicleFormSheet(vehicleId = null) {
         <div id="vehPlateSlotsWrap">
           ${renderPlateSlotsBarHtml('vehicle')}
         </div>
-        <div id="vehPlateKbWrap" class="plate-kb-box ${plateUi.vehicle.open ? '' : 'hidden'}">
+        <div id="vehPlateKbWrap" class="plate-kb-box ${plateUi.vehicle.open ? '' : 'hidden'}" data-kb-sig="${initSig}">
           ${renderPlateKeyboardHtml('vehicle')}
         </div>
       </div>
@@ -1091,6 +1108,59 @@ function openClearConfirmSheet() {
 
 /* ---------------- Event Wiring ---------------- */
 
+function handlePlateInstantAction(target) {
+  const action = target.dataset.action;
+  const ctx = target.dataset.ctx;
+  const ui = plateUi[ctx];
+  if (!ui) return false;
+
+  if (action === 'kb-key') {
+    const kind = target.dataset.kind;
+    const val = target.dataset.val || '';
+    if (kind === 'prov') {
+      const cur = normalizePlate(ui.value);
+      const hasProvPrefix = PROVINCE_PREFIXES.includes(cur.slice(0, 1));
+      ui.value = (hasProvPrefix ? val + cur.slice(1) : val + cur).slice(0, 8);
+      ui.mode = 'alnum';
+    } else {
+      const cur = normalizePlate(ui.value);
+      if (cur.length < 8) {
+        ui.value = cur + val;
+      }
+    }
+    refreshPlateContextUI(ctx);
+    return true;
+  }
+  if (action === 'kb-backspace') {
+    const cur = normalizePlate(ui.value);
+    ui.value = cur.slice(0, -1);
+    if (ui.value.length === 0) {
+      ui.mode = 'province';
+    }
+    refreshPlateContextUI(ctx);
+    return true;
+  }
+  if (action === 'kb-switch-mode') {
+    ui.mode = target.dataset.mode === 'alnum' ? 'alnum' : 'province';
+    ui.open = true;
+    refreshPlateContextUI(ctx);
+    return true;
+  }
+  if (action === 'kb-toggle') {
+    ui.open = target.dataset.open === '1';
+    refreshPlateContextUI(ctx);
+    return true;
+  }
+  if (action === 'clear-plate-input') {
+    ui.value = '';
+    ui.mode = 'province';
+    ui.open = true;
+    refreshPlateContextUI(ctx);
+    return true;
+  }
+  return false;
+}
+
 function setupEvents() {
   // Bottom Nav
   for (const btn of dom.navItems) {
@@ -1112,10 +1182,22 @@ function setupEvents() {
     if (e.target === dom.sheetBackdrop) closeSheet();
   });
 
+  // Zero-delay instant pointerdown handler for built-in plate keyboard keys
+  // Prevents ghost clicks and duplicate digits during rapid typing
+  document.addEventListener('pointerdown', (e) => {
+    const instantBtn = e.target.closest?.('[data-kb-instant="1"]');
+    if (!instantBtn) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    handlePlateInstantAction(instantBtn);
+  });
+
   // Delegated clicks inside main content & sheet
   document.addEventListener('click', async (e) => {
     const target = e.target.closest('[data-action]');
     if (!target) return;
+    // Skip pointer/touch-originated click on instant keyboard keys (already handled on pointerdown)
+    if (target.dataset.kbInstant === '1' && e.detail !== 0) return;
     const action = target.dataset.action;
 
     if (action === 'prev-day') {
@@ -1223,62 +1305,14 @@ function setupEvents() {
       ui.mode = idx === 0 ? 'province' : 'alnum';
       if (ctx === 'vehicle') document.getElementById('vehPlateKbWrap')?.classList.remove('hidden');
       refreshPlateContextUI(ctx);
-    } else if (action === 'clear-plate-input') {
-      const ctx = target.dataset.ctx;
-      const ui = plateUi[ctx];
-      if (!ui) return;
-      ui.value = '';
-      ui.mode = 'province';
-      ui.open = true;
-      if (ctx === 'vehicle') document.getElementById('vehPlateKbWrap')?.classList.remove('hidden');
-      refreshPlateContextUI(ctx);
-    } else if (action === 'kb-switch-mode') {
-      const ctx = target.dataset.ctx;
-      const mode = target.dataset.mode === 'alnum' ? 'alnum' : 'province';
-      const ui = plateUi[ctx];
-      if (!ui) return;
-      ui.mode = mode;
-      ui.open = true;
-      if (ctx === 'vehicle') document.getElementById('vehPlateKbWrap')?.classList.remove('hidden');
-      refreshPlateContextUI(ctx);
-    } else if (action === 'kb-toggle') {
-      const ctx = target.dataset.ctx;
-      const open = target.dataset.open === '1';
-      const ui = plateUi[ctx];
-      if (!ui) return;
-      ui.open = open;
-      if (ctx === 'vehicle') {
-        document.getElementById('vehPlateKbWrap')?.classList.toggle('hidden', !open);
-      }
-      refreshPlateContextUI(ctx);
-    } else if (action === 'kb-key') {
-      const ctx = target.dataset.ctx;
-      const kind = target.dataset.kind;
-      const val = target.dataset.val || '';
-      const ui = plateUi[ctx];
-      if (!ui) return;
-      if (kind === 'prov') {
-        const cur = normalizePlate(ui.value);
-        const hasProvPrefix = PROVINCE_PREFIXES.includes(cur.slice(0, 1));
-        ui.value = (hasProvPrefix ? val + cur.slice(1) : val + cur).slice(0, 8);
-        ui.mode = 'alnum';
-      } else {
-        const cur = normalizePlate(ui.value);
-        if (cur.length < 8) {
-          ui.value = cur + val;
-        }
-      }
-      refreshPlateContextUI(ctx);
-    } else if (action === 'kb-backspace') {
-      const ctx = target.dataset.ctx;
-      const ui = plateUi[ctx];
-      if (!ui) return;
-      const cur = normalizePlate(ui.value);
-      ui.value = cur.slice(0, -1);
-      if (ui.value.length === 0) {
-        ui.mode = 'province';
-      }
-      refreshPlateContextUI(ctx);
+    } else if (
+      action === 'kb-key' ||
+      action === 'kb-backspace' ||
+      action === 'kb-switch-mode' ||
+      action === 'kb-toggle' ||
+      action === 'clear-plate-input'
+    ) {
+      handlePlateInstantAction(target);
     } else if (action === 'sheet-enter-veh') {
       const vid = target.dataset.id;
       const paid = target.dataset.paid === '1';
@@ -1542,15 +1576,20 @@ function registerServiceWorker() {
 }
 
 function preventMobileZoom() {
-  const stopPinch = (e) => {
+  const stopPinchMove = (e) => {
     if (e.touches && e.touches.length > 1) {
       e.preventDefault();
     } else if (typeof e.scale === 'number' && e.scale !== 1) {
       e.preventDefault();
     }
   };
-  document.addEventListener('touchstart', stopPinch, { passive: false });
-  document.addEventListener('touchmove', stopPinch, { passive: false });
+  const stopPinchStart = (e) => {
+    // Allow rapid overlapping two-thumb taps inside the built-in plate keyboard
+    if (e.target?.closest?.('.plate-keyboard')) return;
+    stopPinchMove(e);
+  };
+  document.addEventListener('touchstart', stopPinchStart, { passive: false });
+  document.addEventListener('touchmove', stopPinchMove, { passive: false });
 
   const stopGesture = (e) => e.preventDefault();
   document.addEventListener('gesturestart', stopGesture, { passive: false });
